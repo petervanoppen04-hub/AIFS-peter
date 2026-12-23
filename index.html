@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>AIFS Weer</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px -apple-system,sans-serif;max-width:800px;margin:auto;padding:16px}
+input,button{font-size:16px;padding:8px}
+svg{width:100%;height:auto;font-size:11px;fill:currentColor}
+p{font-size:13px;opacity:.7}
+</style>
+</head>
+<body>
+<h2 id="titel"></h2>
+<form id="f"><input id="q" placeholder="Zoek plaats"> <button>Zoek</button></form>
+<div id="uit">Laden…</div>
+<p>Donker vlak: 10–90% van de leden. Licht vlak: min–max. Lijn: mediaan. Bij neerslag: balk = mediaan, lijn = 10–90%, punt = maximum.<br>Bron: ECMWF AIFS ENS 0,25° via Open-Meteo.com (CC BY 4.0).</p>
+<script>
+const $=id=>document.getElementById(id);
+let p={name:'De Bilt',latitude:52.11,longitude:5.18};
+try{p=JSON.parse(localStorage.getItem('plaats'))||p}catch(e){}
+const V=[['temperature_2m','Temperatuur (°C)'],['precipitation','Neerslag (mm per 6 uur)'],['wind_speed_10m','Wind op 10 m (km/u)']];
+async function json(u){const r=await fetch(u);if(!r.ok)throw Error('fout '+r.status);return r.json()}
+
+function grafiek(h,k,titel){
+  const namen=Object.keys(h).filter(n=>n===k||n.startsWith(k+'_member'));
+  const d=h.time.map((t,i)=>{
+    const w=namen.map(n=>h[n][i]).filter(v=>v!=null).sort((a,b)=>a-b);
+    if(!w.length)return;
+    const q=f=>w[Math.round(f*(w.length-1))];
+    return{t:t*1000,a:w[0],b:q(.1),m:q(.5),c:q(.9),z:q(1)};
+  }).filter(Boolean);
+  if(!d.length)return'';
+  const regen=k==='precipitation';
+  const lo=regen?0:Math.floor(Math.min(...d.map(r=>r.a)));
+  const hi=Math.ceil(Math.max(...d.map(r=>r.z),lo+1));
+  const t0=d[0].t,t1=d[d.length-1].t;
+  const x=t=>35+(t-t0)/(t1-t0||1)*355;
+  const y=v=>210-(v-lo)/(hi-lo)*200;
+  let s='';
+  for(let i=0;i<=4;i++){
+    const v=lo+(hi-lo)*i/4;
+    s+=`<path d="M35 ${y(v)}H390" stroke="gray" opacity=".3"/><text x="0" y="${y(v)+4}">${+v.toFixed(1)}</text>`;
+  }
+  d.forEach(r=>{
+    const dt=new Date(r.t);
+    if(dt.getHours()<6&&dt.getDate()%3===0)
+      s+=`<text x="${x(r.t)}" y="226" text-anchor="middle">${dt.getDate()}/${dt.getMonth()+1}</text>`;
+  });
+  const vlak=(l,u,o)=>`<polygon fill="#2f7fe0" opacity="${o}" points="${d.map(r=>x(r.t)+','+y(r[u])).concat([...d].reverse().map(r=>x(r.t)+','+y(r[l]))).join(' ')}"/>`;
+  if(regen)d.forEach(r=>{
+    s+=`<path d="M${x(r.t)} ${y(0)}V${y(r.m)}" stroke="#2f7fe0" stroke-width="4"/><path d="M${x(r.t)} ${y(r.b)}V${y(r.c)}" stroke="#2f7fe0" opacity=".4" stroke-width="2"/><circle cx="${x(r.t)}" cy="${y(r.z)}" r="1.5"/>`;
+  });
+  else s+=vlak('a','z',.2)+vlak('b','c',.35)+`<polyline fill="none" stroke="#2f7fe0" stroke-width="2" points="${d.map(r=>x(r.t)+','+y(r.m)).join(' ')}"/>`;
+  return`<h3>${titel}</h3><svg viewBox="0 0 400 232">${s}</svg>`;
+}
+
+async function laad(){
+  $('titel').textContent=p.name;
+  $('uit').textContent='Laden…';
+  try{
+    const j=await json(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${p.latitude}&longitude=${p.longitude}&hourly=${V.map(v=>v[0])}&models=ecmwf_aifs025_ensemble&forecast_days=16&temporal_resolution=native&timeformat=unixtime`);
+    $('uit').innerHTML=V.map(v=>grafiek(j.hourly,...v)).join('')||'Geen gegevens ontvangen.';
+  }catch(e){$('uit').textContent='Ophalen mislukt: '+e.message}
+}
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  try{
+    const j=await json('https://geocoding-api.open-meteo.com/v1/search?count=1&language=nl&name='+encodeURIComponent($('q').value));
+    if(!j.results)return alert('Geen plaats gevonden');
+    p=j.results[0];
+    try{localStorage.setItem('plaats',JSON.stringify(p))}catch(e){}
+    laad();
+  }catch(err){alert('Zoeken mislukt: '+err.message)}
+};
+laad();
+</script>
+</body>
+</html>
