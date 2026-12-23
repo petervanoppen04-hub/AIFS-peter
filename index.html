@@ -17,7 +17,9 @@ p{font-size:13px;opacity:.7}
 <h2 id="titel"></h2>
 <form id="f"><input id="q" placeholder="Zoek plaats"> <button>Zoek</button></form>
 <div id="uit">Laden…</div>
-<p>Donker vlak: 10–90% van de leden. Licht vlak: min–max. Lijn: mediaan. Bij neerslag: balk = mediaan, lijn = 10–90%, punt = maximum.<br>Bron: ECMWF AIFS ENS 0,25° via Open-Meteo.com (CC BY 4.0).</p>
+<p><span style="color:#2f7fe0;font-weight:bold">━ AIFS ENS: mediaan</span><br> Binnenste blauwe band: P10–P90 (middelste 80%); buitenste band: min–max.<br>Neerslag: blauwe balk = mediaan, dunne staaf = P10–P90, witte stip = maximum.</p>
+<p><span style="color:#ed7624;font-weight:bold">━ ECMWF IFS HRES: deterministische referentie (9 km)</span><br>Oranje lijn en stippen: temperatuur en wind op dezelfde tijdstippen, neerslag als som van de voorgaande zes uren. Beide modellen kunnen verschillende laatste modelruns gebruiken. Geen extrapolatie bij ontbrekende gegevens.</p>
+<p>Bron: ECMWF AIFS ENS 0,25° en IFS HRES 9 km via <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).</p>
 <script>
 const $=id=>document.getElementById(id);
 let p={name:'De Bilt',latitude:52.11,longitude:5.18};
@@ -25,18 +27,31 @@ try{p=JSON.parse(localStorage.getItem('plaats'))||p}catch(e){}
 const V=[['temperature_2m','Temperatuur (°C)'],['precipitation','Neerslag (mm per 6 uur)'],['wind_speed_10m','Wind op 10 m (km/u)']];
 async function json(u){const r=await fetch(u);if(!r.ok)throw Error('fout '+r.status);return r.json()}
 
-function grafiek(h,k,titel){
+// IFS geeft uurwaarden. Voor neerslag vergelijken we exact dezelfde
+// voorafgaande zes uren als het ensemble, zonder ontbrekende waarden in te vullen.
+function ifsWaarde(h,index,k,t){
+  if(!h || !index.has(t)) return null;
+  if(k!=='precipitation'){
+    const v=h[k]?.[index.get(t)];
+    return Number.isFinite(v)?v:null;
+  }
+  const uren=Array.from({length:6},(_,i)=>h[k]?.[index.get(t-i*3600)]);
+  return uren.every(Number.isFinite)?uren.reduce((a,b)=>a+b,0):null;
+}
+function grafiek(h,k,titel,ifs){
+  const idx=new Map((ifs?.time||[]).map((t,i)=>[t,i]));
   const namen=Object.keys(h).filter(n=>n===k||n.startsWith(k+'_member'));
   const d=h.time.map((t,i)=>{
-    const w=namen.map(n=>h[n][i]).filter(v=>v!=null).sort((a,b)=>a-b);
+    const w=namen.map(n=>h[n][i]).filter(Number.isFinite).sort((a,b)=>a-b);
     if(!w.length)return;
     const q=f=>w[Math.round(f*(w.length-1))];
-    return{t:t*1000,a:w[0],b:q(.1),m:q(.5),c:q(.9),z:q(1)};
+    return{t:t*1000,a:w[0],b:q(.1),m:q(.5),c:q(.9),z:q(1),ref:ifsWaarde(ifs,idx,k,t)};
   }).filter(Boolean);
   if(!d.length)return'';
   const regen=k==='precipitation';
-  const lo=regen?0:Math.floor(Math.min(...d.map(r=>r.a)));
-  const hi=Math.ceil(Math.max(...d.map(r=>r.z),lo+1));
+  const refs=d.map(r=>r.ref).filter(Number.isFinite);
+  const lo=regen?0:Math.floor(Math.min(...d.map(r=>r.a),...refs));
+  const hi=Math.ceil(Math.max(...d.map(r=>r.z),...refs,lo+1));
   const t0=d[0].t,t1=d[d.length-1].t;
   const x=t=>35+(t-t0)/(t1-t0||1)*355;
   const y=v=>210-(v-lo)/(hi-lo)*200;
@@ -55,6 +70,16 @@ function grafiek(h,k,titel){
     s+=`<path d="M${x(r.t)} ${y(0)}V${y(r.m)}" stroke="#2f7fe0" stroke-width="4"/><path d="M${x(r.t)} ${y(r.b)}V${y(r.c)}" stroke="#2f7fe0" opacity=".4" stroke-width="2"/><circle cx="${x(r.t)}" cy="${y(r.z)}" r="1.5"/>`;
   });
   else s+=vlak('a','z',.2)+vlak('b','c',.35)+`<polyline fill="none" stroke="#2f7fe0" stroke-width="2" points="${d.map(r=>x(r.t)+','+y(r.m)).join(' ')}"/>`;
+  // Onderbreek de oranje lijn als een waarde ontbreekt; trek niet door na de laatste IFS-waarde.
+  const kleur='#ed7624';
+  let pad='',vorige=null;
+  d.forEach(r=>{
+    if(!Number.isFinite(r.ref)){vorige=null;return;}
+    pad+=(vorige!==null && r.t-vorige===21600000?'L':'M')+x(r.t)+' '+y(r.ref)+' ';
+    vorige=r.t;
+  });
+  s+=`<path d="${pad}" fill="none" stroke="${kleur}" stroke-width="2" stroke-linejoin="round"/>`;
+  d.forEach(r=>{if(Number.isFinite(r.ref))s+=`<circle cx="${x(r.t)}" cy="${y(r.ref)}" r="${regen?1.8:1.2}" fill="${kleur}"/>`;});
   return`<h3>${titel}</h3><svg viewBox="0 0 400 232">${s}</svg>`;
 }
 
@@ -62,8 +87,14 @@ async function laad(){
   $('titel').textContent=p.name;
   $('uit').textContent='Laden…';
   try{
-    const j=await json(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${p.latitude}&longitude=${p.longitude}&hourly=${V.map(v=>v[0])}&models=ecmwf_aifs025_ensemble&forecast_days=16&temporal_resolution=native&timeformat=unixtime`);
-    $('uit').innerHTML=V.map(v=>grafiek(j.hourly,...v)).join('')||'Geen gegevens ontvangen.';
+    const basis=`latitude=${p.latitude}&longitude=${p.longitude}&hourly=${V.map(v=>v[0])}&timeformat=unixtime`;
+    const [ensemble,referentie]=await Promise.all([
+      json(`https://ensemble-api.open-meteo.com/v1/ensemble?${basis}&models=ecmwf_aifs025_ensemble&forecast_days=16&temporal_resolution=native`),
+      json(`https://api.open-meteo.com/v1/forecast?${basis}&models=ecmwf_ifs&forecast_days=15&past_days=1&temporal_resolution=hourly`).catch(()=>null)
+    ]);
+    const ifs=referentie?.hourly;
+    const melding=ifs?.time?.length?'':'<p>IFS-referentie tijdelijk niet beschikbaar. Alleen het AIFS-ensemble wordt getoond.</p>';
+    $('uit').innerHTML=(V.map(v=>grafiek(ensemble.hourly,...v,ifs)).join('')||'Geen gegevens ontvangen.')+melding;
   }catch(e){$('uit').textContent='Ophalen mislukt: '+e.message}
 }
 $('f').onsubmit=async e=>{
