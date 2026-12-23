@@ -20,12 +20,15 @@ h3{margin:24px 0 8px}
 <h2 id="titel"></h2>
 <form id="f"><input id="q" placeholder="Zoek plaats"> <button>Zoek</button></form>
 
+<div id="uit">Laden…</div>
+<section aria-label="Legende">
+<h3>Legende</h3>
 <p><span style="color:#2f7fe0;font-weight:bold">━ AIFS ENS: mediaan</span><br> Binnenste blauwe band: P10–P90 (middelste 80%); buitenste band: min–max.<br>Neerslag: blauwe balk = mediaan, dunne staaf = P10–P90, witte stip = maximum.</p>
 <p><span style="color:#ed7624;font-weight:bold">━ ECMWF IFS HRES: deterministische referentie (9 km)</span><br>Oranje lijn en stippen: IFS op dezelfde tijdstippen; neerslag als som van de voorgaande zes uren. Beide modellen kunnen verschillende laatste modelruns gebruiken. Geen extrapolatie bij ontbrekende gegevens.</p>
 <p><span style="color:#b16ae8;font-weight:bold">━ Google WeatherNext 3: ensemble</span><br>Paarse lijn: P50 (gestippeld: P10 en P90), behalve neerslag en zonnestraling: ensemblegemiddelde per zes uur. Percentielen over zes uur zijn voor WeatherNext 3 niet beschikbaar. Temperatuur op 5 km, wind en neerslag op 10 km. Maximaal 15 dagen.</p>
 <p>Windrichting: pijlen wijzen naar waar de wind waait (bijvoorbeeld ↑ = wind uit het zuiden); de ensembles gebruiken de richting van de gemiddelde windvector, geen lineaire percentielen. Zonnestraling is de gemiddelde globale instraling (W/m²) gedurende de voorafgaande zes uren.</p>
 <p>Bron: ECMWF AIFS ENS 0,25°, IFS HRES 9 km en Google WeatherNext 3 via <a href="https://open-meteo.com/">Open-Meteo.com</a> (zie <a href="https://open-meteo.com/en/docs/google-weathernext3-api">WeatherNext 3 API</a> en <a href="https://storage.googleapis.com/weathernext-public/terms-of-use.pdf">Google-voorwaarden</a>). ECMWF-data: CC BY 4.0. © 2024-6 Google LLC, whose machine learning models were used to create the experimental data under the <a href="https://storage.googleapis.com/weathernext-public/terms-of-use.pdf">licence terms</a>. WeatherNext 3 is experimenteel en dient niet als officiële weerswaarschuwing.</p>
-<div id="uit">Laden…</div>
+</section>
 <script>
 const $=id=>document.getElementById(id);
 let p={name:'De Bilt',latitude:52.11,longitude:5.18};
