@@ -14,12 +14,25 @@ p{font-size:13px;opacity:.82}
 summary{cursor:pointer;font-weight:bold;padding:12px 0}
 svg{display:block}
 h3{margin:24px 0 8px}
+.run-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:12px 0}
+.run-card{border:1px solid #8886;border-radius:8px;padding:10px;font-size:13px;line-height:1.55}
+.run-card strong{display:block;font-size:15px;margin-bottom:4px}
+.run-card .volgende{font-weight:bold}
+#run-uitleg{margin:4px 0 12px}
+#run-kop{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#run-kop h3{margin:12px 0 0}
 </style>
 </head>
 <body>
 <h2 id="titel"></h2>
 <form id="f"><input id="q" placeholder="Zoek plaats"> <button>Zoek</button></form>
 
+<section aria-label="Modelruns en updates">
+<div id="run-kop"><h3>Modelruns &amp; volgende updates</h3><button id="ververs" type="button">Ververs voorspellingen</button></div>
+<div class="run-grid" id="runs">Modelstatus laden…</div>
+<p id="run-uitleg">Bron: <a href="https://open-meteo.com/en/docs/model-updates">Open-Meteo modelstatus</a>. Run = starttijd van de berekening; volgende beschikbaarheid is een schatting op basis van het vorige publicatiemoment en het update-interval. Lokale tijd van je toestel; run ook in UTC. De bron kan vertraging hebben.</p>
+<p id="grafiek-tijd"></p>
+</section>
 <div id="uit">Laden…</div>
 <section aria-label="Legende">
 <h3>Legende</h3>
@@ -37,8 +50,46 @@ const V=[['temperature_2m','Temperatuur (°C)'],['precipitation','Neerslag (mm p
  ['pressure_msl','Luchtdruk herleid tot zeeniveau (hPa)'],['wind_direction_10m','Windrichting op 10 m'],['dew_point_2m','Dauwpunt (°C)'],['cloud_cover','Totale bewolking (%)'],['shortwave_radiation','Zonnestraling (W/m², gemiddelde over 6 uur)']];
 const L=[['cloud_cover_low','Lage bewolking (%)'],['cloud_cover_mid','Middelhoge bewolking (%)'],['cloud_cover_high','Hoge bewolking (%)']];
 const alle=[...V,...L];
-async function json(u){const r=await fetch(u);if(!r.ok)throw Error('fout '+r.status);return r.json()}
+async function json(u,options){const r=await fetch(u,options);if(!r.ok)throw Error('fout '+r.status);return r.json()}
 
+// Publieke modelmetadata: gebruik de echte initialisatie- en beschikbaarheidstijd,
+// nooit de eerste of laatste tijdstempel van de voorspelling als run-tijd.
+const modelStatus=[
+  {naam:'AIFS ENS',kleur:'#2f7fe0',url:'https://ensemble-api.open-meteo.com/data/ecmwf_aifs025_ensemble/static/meta.json'},
+  {naam:'IFS HRES',kleur:'#ed7624',url:'https://api.open-meteo.com/data/ecmwf_ifs/static/meta.json'},
+  {naam:'WeatherNext 3',kleur:'#b16ae8',url:'https://ensemble-api.open-meteo.com/data/google_weathernext3_ensemble_mean/static/meta.json'}
+];
+let statusData=[],statusLoading=false,grafiekStatus=[],grafiekTijd=null;
+const tijd=t=>new Intl.DateTimeFormat('nl-BE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'}).format(new Date(t*1000));
+function geldig(m){
+  return m&&Number.isFinite(m.last_run_initialisation_time)&&m.last_run_initialisation_time>0&&
+    Number.isFinite(m.last_run_availability_time)&&m.last_run_availability_time>=m.last_run_initialisation_time&&
+    Number.isFinite(m.update_interval_seconds)&&m.update_interval_seconds>0;
+}
+function resterend(sec){
+  if(sec<=0)return 'wacht op nieuwe run';
+  const min=Math.ceil(sec/60);return Math.floor(min/60)+'u '+String(min%60).padStart(2,'0')+'m';
+}
+function toonRuns(nu=Date.now()/1000){
+  $('runs').innerHTML=modelStatus.map((model,i)=>{
+    const m=statusData[i];
+    const titel=`<strong style="color:${model.kleur}">${model.naam}</strong>`;
+    if(!geldig(m))return `<div class="run-card">${titel}Runstatus tijdelijk onbekend.</div>`;
+    const init=m.last_run_initialisation_time,avail=m.last_run_availability_time;
+    const volgende=avail+m.update_interval_seconds;
+    const utc=new Date(init*1000).toISOString().slice(11,16)+' UTC';
+    const nieuw=geldig(grafiekStatus[i])&&init>grafiekStatus[i].last_run_initialisation_time;
+    return `<div class="run-card">${titel}Laatste run: <b>${tijd(init)}</b><br>(${utc})<br>Beschikbaar sinds: ${tijd(avail)}<br>Volgende update ca. ${tijd(volgende)}<br><span class="volgende">${resterend(volgende-nu)}</span>${nieuw?'<br>Nieuwe run beschikbaar; ververs grafieken.':''}</div>`;
+  }).join('');
+}
+async function haalRunStatus(){
+  if(statusLoading)return;
+  statusLoading=true;
+  try{
+    statusData=await Promise.all(modelStatus.map(m=>json(m.url,{cache:'no-store'}).catch(()=>null)));
+    toonRuns();
+  }finally{statusLoading=false;}
+}
 // IFS geeft uurwaarden. Voor neerslag vergelijken we exact dezelfde
 // voorafgaande zes uren als het ensemble, zonder ontbrekende waarden in te vullen.
 function ifsWaarde(h,index,k,t){
@@ -151,6 +202,7 @@ function grafiek(h,k,titel,ifs,wn){
 async function laad(){
   $('titel').textContent=p.name;
   $('uit').textContent='Laden…';
+  const runBelofte=haalRunStatus();
   try{
     const basis=`latitude=${p.latitude}&longitude=${p.longitude}&hourly=${alle.map(v=>v[0])}&timeformat=unixtime`;
     const wnVelden=alle.flatMap(([k])=>['wind_direction_10m','precipitation','shortwave_radiation'].includes(k)?[k]:[k+'_p10',k+'_p50',k+'_p90']);
@@ -159,6 +211,11 @@ async function laad(){
       json(`https://api.open-meteo.com/v1/forecast?${basis}&models=ecmwf_ifs&forecast_days=15&past_days=1&temporal_resolution=hourly`).catch(()=>null),
       json(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${p.latitude}&longitude=${p.longitude}&hourly=${wnVelden.join(',')}&timeformat=unixtime&models=google_weathernext3_ensemble_mean&forecast_days=15&past_days=1&temporal_resolution=hourly`).catch(()=>null)
     ]);
+    await runBelofte;
+    grafiekStatus=[...statusData];
+    grafiekTijd=Date.now()/1000;
+    $('grafiek-tijd').textContent='Grafieken opgehaald: '+tijd(grafiekTijd)+'. Modelstatus geeft de laatst bij de bron beschikbare run aan; bij zojuist gepubliceerde runs kunnen servers nog enkele minuten achterlopen.';
+    toonRuns();
     const ifs=referentie?.hourly;
     const wn=google?.hourly;
     const meldingen=[];
@@ -178,7 +235,10 @@ $('f').onsubmit=async e=>{
     laad();
   }catch(err){alert('Zoeken mislukt: '+err.message)}
 };
+$('ververs').onclick=()=>laad();
 laad();
+setInterval(()=>toonRuns(),15000);
+setInterval(()=>haalRunStatus(),300000);
 </script>
 </body>
 </html>
