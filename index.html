@@ -19,7 +19,8 @@ p{font-size:13px;opacity:.7}
 <div id="uit">Laden…</div>
 <p><span style="color:#2f7fe0;font-weight:bold">━ AIFS ENS: mediaan</span><br> Binnenste blauwe band: P10–P90 (middelste 80%); buitenste band: min–max.<br>Neerslag: blauwe balk = mediaan, dunne staaf = P10–P90, witte stip = maximum.</p>
 <p><span style="color:#ed7624;font-weight:bold">━ ECMWF IFS HRES: deterministische referentie (9 km)</span><br>Oranje lijn en stippen: temperatuur en wind op dezelfde tijdstippen, neerslag als som van de voorgaande zes uren. Beide modellen kunnen verschillende laatste modelruns gebruiken. Geen extrapolatie bij ontbrekende gegevens.</p>
-<p>Bron: ECMWF AIFS ENS 0,25° en IFS HRES 9 km via <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).</p>
+<p><span style="color:#b16ae8;font-weight:bold">━ Google WeatherNext 3: ensemble</span><br>Paarse lijn: P50 voor temperatuur en wind (gestippeld: P10 en P90); neerslag: ensemblegemiddelde over de voorgaande zes uren, niet de mediaan of percentielen. Temperatuur op 5 km, wind en neerslag op 10 km. Maximaal 15 dagen.</p>
+<p>Bron: ECMWF AIFS ENS 0,25°, IFS HRES 9 km en Google WeatherNext 3 via <a href="https://open-meteo.com/">Open-Meteo.com</a> (zie <a href="https://open-meteo.com/en/docs/google-weathernext3-api">WeatherNext 3 API</a> en <a href="https://storage.googleapis.com/weathernext-public/terms-of-use.pdf">Google-voorwaarden</a>). ECMWF-data: CC BY 4.0. © 2024-6 Google LLC, whose machine learning models were used to create the experimental data under the <a href="https://storage.googleapis.com/weathernext-public/terms-of-use.pdf">licence terms</a>. WeatherNext 3 is experimenteel en dient niet als officiële weerswaarschuwing.</p>
 <script>
 const $=id=>document.getElementById(id);
 let p={name:'De Bilt',latitude:52.11,longitude:5.18};
@@ -38,18 +39,22 @@ function ifsWaarde(h,index,k,t){
   const uren=Array.from({length:6},(_,i)=>h[k]?.[index.get(t-i*3600)]);
   return uren.every(Number.isFinite)?uren.reduce((a,b)=>a+b,0):null;
 }
-function grafiek(h,k,titel,ifs){
+function grafiek(h,k,titel,ifs,wn){
   const idx=new Map((ifs?.time||[]).map((t,i)=>[t,i]));
+  const wnIdx=new Map((wn?.time||[]).map((t,i)=>[t,i]));
   const namen=Object.keys(h).filter(n=>n===k||n.startsWith(k+'_member'));
   const d=h.time.map((t,i)=>{
     const w=namen.map(n=>h[n][i]).filter(Number.isFinite).sort((a,b)=>a-b);
     if(!w.length)return;
     const q=f=>w[Math.round(f*(w.length-1))];
-    return{t:t*1000,a:w[0],b:q(.1),m:q(.5),c:q(.9),z:q(1),ref:ifsWaarde(ifs,idx,k,t)};
+    return{t:t*1000,a:w[0],b:q(.1),m:q(.5),c:q(.9),z:q(1),ref:ifsWaarde(ifs,idx,k,t),
+      wn:k==='precipitation'?ifsWaarde(wn,wnIdx,k,t):ifsWaarde(wn,wnIdx,k+'_p50',t),
+      wn10:k==='precipitation'?null:ifsWaarde(wn,wnIdx,k+'_p10',t),
+      wn90:k==='precipitation'?null:ifsWaarde(wn,wnIdx,k+'_p90',t)};
   }).filter(Boolean);
   if(!d.length)return'';
   const regen=k==='precipitation';
-  const refs=d.map(r=>r.ref).filter(Number.isFinite);
+  const refs=d.flatMap(r=>[r.ref,r.wn,r.wn10,r.wn90]).filter(Number.isFinite);
   const lo=regen?0:Math.floor(Math.min(...d.map(r=>r.a),...refs));
   const hi=Math.ceil(Math.max(...d.map(r=>r.z),...refs,lo+1));
   const t0=d[0].t,t1=d[d.length-1].t;
@@ -80,6 +85,19 @@ function grafiek(h,k,titel,ifs){
   });
   s+=`<path d="${pad}" fill="none" stroke="${kleur}" stroke-width="2" stroke-linejoin="round"/>`;
   d.forEach(r=>{if(Number.isFinite(r.ref))s+=`<circle cx="${x(r.t)}" cy="${y(r.ref)}" r="${regen?1.8:1.2}" fill="${kleur}"/>`;});
+  // WeatherNext 3: P50 en grenzen van het ensemble, behalve regen:
+  // som van zes uurgemiddelden is het gemiddelde van de 6-uursom.
+  const paars='#b16ae8';
+  for(const [veld,streep,breedte] of [['wn10','3 3',1],['wn90','3 3',1],['wn','',2]]){
+    let pad='',vorige=null;
+    d.forEach(r=>{
+      if(!Number.isFinite(r[veld])){vorige=null;return;}
+      pad+=(vorige!==null&&r.t-vorige===21600000?'L':'M')+x(r.t)+' '+y(r[veld])+' ';
+      vorige=r.t;
+    });
+    if(pad)s+=`<path d="${pad}" fill="none" stroke="${paars}" stroke-width="${breedte}" stroke-dasharray="${streep}" />`;
+  }
+  d.forEach(r=>{if(Number.isFinite(r.wn))s+=`<circle cx="${x(r.t)}" cy="${y(r.wn)}" r="${regen?1.8:1.2}" fill="${paars}"/>`;});
   return`<h3>${titel}</h3><svg viewBox="0 0 400 232">${s}</svg>`;
 }
 
@@ -88,13 +106,19 @@ async function laad(){
   $('uit').textContent='Laden…';
   try{
     const basis=`latitude=${p.latitude}&longitude=${p.longitude}&hourly=${V.map(v=>v[0])}&timeformat=unixtime`;
-    const [ensemble,referentie]=await Promise.all([
+    const wnVelden=['temperature_2m_p10','temperature_2m_p50','temperature_2m_p90','precipitation','wind_speed_10m_p10','wind_speed_10m_p50','wind_speed_10m_p90'];
+    const [ensemble,referentie,google]=await Promise.all([
       json(`https://ensemble-api.open-meteo.com/v1/ensemble?${basis}&models=ecmwf_aifs025_ensemble&forecast_days=16&temporal_resolution=native`),
-      json(`https://api.open-meteo.com/v1/forecast?${basis}&models=ecmwf_ifs&forecast_days=15&past_days=1&temporal_resolution=hourly`).catch(()=>null)
+      json(`https://api.open-meteo.com/v1/forecast?${basis}&models=ecmwf_ifs&forecast_days=15&past_days=1&temporal_resolution=hourly`).catch(()=>null),
+      json(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${p.latitude}&longitude=${p.longitude}&hourly=${wnVelden.join(',')}&timeformat=unixtime&models=google_weathernext3_ensemble_mean&forecast_days=15&past_days=1&temporal_resolution=hourly`).catch(()=>null)
     ]);
     const ifs=referentie?.hourly;
-    const melding=ifs?.time?.length?'':'<p>IFS-referentie tijdelijk niet beschikbaar. Alleen het AIFS-ensemble wordt getoond.</p>';
-    $('uit').innerHTML=(V.map(v=>grafiek(ensemble.hourly,...v,ifs)).join('')||'Geen gegevens ontvangen.')+melding;
+    const wn=google?.hourly;
+    const meldingen=[];
+    if(!ifs?.time?.length)meldingen.push('IFS-referentie tijdelijk niet beschikbaar.');
+    if(!wn?.time?.length)meldingen.push('Google WeatherNext 3 tijdelijk niet beschikbaar.');
+    const melding=meldingen.length?'<p>'+meldingen.join(' ')+'</p>':'';
+    $('uit').innerHTML=(V.map(v=>grafiek(ensemble.hourly,...v,ifs,wn)).join('')||'Geen gegevens ontvangen.')+melding;
   }catch(e){$('uit').textContent='Ophalen mislukt: '+e.message}
 }
 $('f').onsubmit=async e=>{
